@@ -21,8 +21,10 @@ import hanten.wre.app.parsers.util.json.getStringOrNull
 import hanten.wre.app.parsers.util.suspendlazy.getOrNull
 import hanten.wre.app.parsers.util.suspendlazy.suspendLazy
 import java.security.MessageDigest
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.*
+import java.util.concurrent.TimeUnit
 
 @MangaSourceParser("COMX", "Com-X", "ru", ContentType.COMICS)
 internal class ComXParser(context: MangaLoaderContext) :
@@ -32,7 +34,13 @@ internal class ComXParser(context: MangaLoaderContext) :
 	override val configKeyDomain = ConfigKey.Domain("com-x.life")
 
 	private val availableTags = suspendLazy(initializer = ::fetchTags)
-	private val cdnImageHost = "img.com-x.life"
+
+	// Images (covers and pages) are served by two hosts: the site picks
+	// "rus" for Russian time zones and "img" otherwise (cookie cx_imghost),
+	// and switches to the other one when an image fails to load. One of them
+	// is often unreachable from a given network, so do the same here.
+	@Volatile
+	private var imageHost = if (isRussianTimeZone()) IMAGE_HOST_RUS else IMAGE_HOST_INT
 
 	override fun onCreateConfig(keys: MutableCollection<ConfigKey<*>>) {
 		super.onCreateConfig(keys)
@@ -41,6 +49,13 @@ internal class ComXParser(context: MangaLoaderContext) :
 
 	init {
 		context.cookieJar.insertCookies(domain, "adt-accepted", "1")
+		setImageHostCookie(imageHost)
+	}
+
+	// The server renders cover URLs with the host chosen by this cookie
+	private fun setImageHostCookie(host: String) {
+		val value = if (host == IMAGE_HOST_RUS) "rus" else "img"
+		context.cookieJar.insertCookies(domain, "cx_imghost=$value; path=/")
 	}
 
 	// The site only serves the real content to browser-like requesters:
@@ -72,7 +87,7 @@ internal class ComXParser(context: MangaLoaderContext) :
 			}
 
 			filter.tags.size == 1 -> {
-				path.append("/genre/")
+				path.append("/ComicList/g=")
 				path.append(filter.tags.single().key.urlEncoded())
 				path.append('/')
 				if (page > 1) {
@@ -221,15 +236,7 @@ internal class ComXParser(context: MangaLoaderContext) :
 			else -> null
 		}
 
-		val tags = doc.select("a[href*=/genre/]").mapNotNullToSet { a ->
-			val slug = a.attr("href").removeSuffix("/").substringAfterLast("/")
-				.urlDecode().takeIf { it.isNotEmpty() } ?: return@mapNotNullToSet null
-			MangaTag(
-				title = a.text().trim().toTitleCase(sourceLocale).takeIf { it.isNotEmpty() } ?: return@mapNotNullToSet null,
-				key = slug,
-				source = source,
-			)
-		}
+		val tags = doc.select("a[href*=/ComicList/][href*=g=]").mapNotNullToSet(::parseGenreLink)
 
 		return manga.copy(
 			title = doc.selectFirst("h1")?.text()?.trim()?.takeUnless { it.isEmpty() } ?: manga.title,
@@ -270,7 +277,7 @@ internal class ComXParser(context: MangaLoaderContext) :
 		} ?: throw ParseException("Image data not found", chapter.url)
 		val host = """"host"\s*:\s*"([^"]+)"""".toRegex()
 			.find(scriptData)?.groupValues?.get(1)?.takeUnless { it.isEmpty() }
-			?: cdnImageHost
+			?: imageHost
 		val data = scriptData
 			.substringAfter("\"images\":[")
 			.substringBefore("]")
@@ -290,20 +297,65 @@ internal class ComXParser(context: MangaLoaderContext) :
 		}
 	}
 
+	// Genres come from the catalog filter config:
+	// window.__XFILTER__ = {..."filter_items": {"g": {"values": [{"id": 29, "value": "драма"}]}}}
 	private suspend fun fetchTags(): Set<MangaTag> {
 		val doc = runCatchingCancellable {
 			webClient.httpGet("https://$domain/comix-read/").parseHtml()
 		}.getOrNull() ?: return emptySet()
-		return doc.select("a[href*=/genre/]").mapNotNullToSet { a ->
-			val slug = a.attr("href").removeSuffix("/").substringAfterLast("/")
-				.urlDecode().takeIf { it.isNotEmpty() } ?: return@mapNotNullToSet null
-			val title = a.text().trim().takeIf { it.isNotEmpty() } ?: return@mapNotNullToSet null
+		val values = doc.select("script").firstNotNullOfOrNull { script ->
+			script.data().substringAfter("window.__XFILTER__ = ", "").takeIf { it.isNotEmpty() }
+		}?.let(::readJsonObject)
+			?.optJSONObject("filter_items")
+			?.optJSONObject("g")
+			?.optJSONArray("values")
+		if (values == null || values.length() == 0) {
+			return doc.select("a[href*=/ComicList/][href*=g=]").mapNotNullToSet(::parseGenreLink)
+		}
+		return (0 until values.length()).mapNotNullTo(HashSet()) { i ->
+			val item = values.optJSONObject(i) ?: return@mapNotNullTo null
+			val id = item.optLong("id", 0L).takeIf { it > 0L } ?: return@mapNotNullTo null
+			val title = item.optString("value").trim().takeIf { it.isNotEmpty() } ?: return@mapNotNullTo null
 			MangaTag(
-				key = slug,
+				key = id.toString(),
 				title = title.toTitleCase(sourceLocale),
 				source = source,
 			)
 		}
+	}
+
+	// https://com-x.life/ComicList/p.cat=44/g=29/ -> key "29"
+	private fun parseGenreLink(a: Element): MangaTag? {
+		val id = GENRE_ID_REGEX.find(a.attr("href"))?.groupValues?.get(1) ?: return null
+		val title = a.text().trim().takeIf { it.isNotEmpty() } ?: return null
+		return MangaTag(
+			key = id,
+			title = title.toTitleCase(sourceLocale),
+			source = source,
+		)
+	}
+
+	// Reads the first balanced {...} object: the script goes on after it
+	private fun readJsonObject(text: String): JSONObject? {
+		var depth = 0
+		var inString = false
+		var escaped = false
+		for ((i, c) in text.withIndex()) {
+			when {
+				escaped -> escaped = false
+				inString && c == '\\' -> escaped = true
+				c == '"' -> inString = !inString
+				inString -> Unit
+				c == '{' -> depth++
+				c == '}' -> {
+					depth--
+					if (depth == 0) {
+						return runCatching { JSONObject(text.substring(0, i + 1)) }.getOrNull()
+					}
+				}
+			}
+		}
+		return null
 	}
 
 	private fun checkAuth(doc: Document) {
@@ -320,6 +372,9 @@ internal class ComXParser(context: MangaLoaderContext) :
 	// Solve it here so plain OkHttp requests pass without a WebView.
 	override fun intercept(chain: Interceptor.Chain): Response {
 		val request = chain.request()
+		if (request.url.host == IMAGE_HOST_RUS || request.url.host == IMAGE_HOST_INT) {
+			return interceptImage(chain)
+		}
 		if (!request.url.host.endsWith(domain) || isGuardCall(request)) {
 			return chain.proceed(request)
 		}
@@ -340,6 +395,43 @@ internal class ComXParser(context: MangaLoaderContext) :
 		}
 		return response
 	}
+
+	// Load from the working image host; on a failure try the other one and remember it
+	private fun interceptImage(chain: Interceptor.Chain): Response {
+		val request = chain.request()
+		val preferred = imageHost
+		val other = if (preferred == IMAGE_HOST_RUS) IMAGE_HOST_INT else IMAGE_HOST_RUS
+		val fastChain = chain.withConnectTimeout(IMAGE_CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+		val firstError = try {
+			val response = fastChain.proceed(request.withHost(preferred))
+			if (response.isSuccessful) {
+				return response
+			}
+			response.close()
+			null
+		} catch (e: IOException) {
+			e
+		}
+		val response = try {
+			fastChain.proceed(request.withHost(other))
+		} catch (e: IOException) {
+			firstError?.let(e::addSuppressed)
+			throw e
+		}
+		if (response.isSuccessful && imageHost == preferred) {
+			imageHost = other
+			setImageHostCookie(other)
+		}
+		return response
+	}
+
+	private fun okhttp3.Request.withHost(host: String): okhttp3.Request = if (url.host == host) {
+		this
+	} else {
+		newBuilder().url(url.newBuilder().host(host).build()).build()
+	}
+
+	private fun isRussianTimeZone(): Boolean = RU_TIME_ZONES.matches(TimeZone.getDefault().id)
 
 	private fun isGuardCall(request: okhttp3.Request): Boolean {
 		val path = request.url.encodedPath
@@ -458,5 +550,21 @@ internal class ComXParser(context: MangaLoaderContext) :
 		} catch (e: Exception) {
 			text
 		}
+	}
+
+	private companion object {
+
+		const val IMAGE_HOST_RUS = "rus.com-x.life"
+		const val IMAGE_HOST_INT = "img.com-x.life"
+		const val IMAGE_CONNECT_TIMEOUT_SEC = 6
+
+		val GENRE_ID_REGEX = Regex("[/.]g=(\\d+)")
+
+		// Same list the site uses to pick the "rus" image host
+		val RU_TIME_ZONES = Regex(
+			"^Europe/(Moscow|Kaliningrad|Samara|Kirov|Volgograd|Astrakhan|Saratov|Ulyanovsk)$|" +
+				"^Asia/(Yekaterinburg|Omsk|Novosibirsk|Barnaul|Tomsk|Novokuznetsk|Krasnoyarsk|Irkutsk|Chita|" +
+				"Yakutsk|Khandyga|Vladivostok|Ust-Nera|Magadan|Sakhalin|Srednekolymsk|Kamchatka|Anadyr)$",
+		)
 	}
 }
