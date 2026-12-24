@@ -1,95 +1,83 @@
 # Contributing
 
-The following is a guide for creating Kotatsu parsers. Thanks for taking the time to contribute!
+**English** · [Русский](CONTRIBUTING.ru.md)
 
-## Prerequisites
+How to add a source or fix a broken one.
 
-Before you start, please note that the ability to use the following technologies is **required**.
+## What you need
 
-- Basic [Android development](https://developer.android.com/)
-- [Kotlin](https://kotlinlang.org/)
-- Web scraping ([JSoup](https://jsoup.org/)) or JSON API
+- [Kotlin](https://kotlinlang.org/) and the basics of web scraping: [jsoup](https://jsoup.org/) or JSON APIs.
+- JDK 17 and [IntelliJ IDEA](https://www.jetbrains.com/idea/) or [Android Studio](https://developer.android.com/studio).
 
-### Tools
+You do not need an Android device: parsers are written and tested right in this project. For a final check you can use the Hanten app.
 
-- [Android Studio](https://developer.android.com/studio)
-- [IntelliJ IDEA](https://www.jetbrains.com/idea/) (Community edition is enough)
-- Android device (or emulator)
+## Where things are
 
-Hanten parsers are not a part of the Android application, but you can easily develop and test them right inside this
-library project (see `src/test`) and use the Hanten Android application for manual checks.
+Everything is in `src/main/kotlin/hanten/wre/app/parsers/`.
 
-### Before you start
+| Path | What it holds |
+|---|---|
+| `MangaParser.kt` | The parser API. All its members are documented |
+| `core` | Base classes with and without pagination |
+| `site/<language>` | Parsers of separate sites |
+| `site/<engine>` | Common classes for sites on one engine, for example `madara` |
+| `site/novel` | Novel sources |
+| `util` | Extensions for jsoup, JSON and coroutines |
 
-First, take a look at the `hanten-parsers` project structure. Each parser is a single class that
-extends the `MangaParser` class and has a `MangaSourceParser` annotation.
-Also, pay attention to extensions in the `util` package. For example, extensions from the `Jsoup` file
-should be used instead of existing JSoup functions because they have better nullability support
-and improved error messages.
+![Diagram of the parser classes](docs/parser_classes.png)
 
-## Writing your parser
+## Write a parser
 
-So, you want to create a parser, that will provide access to manga from a website.
-First, you should explore a website to learn about API availability.
-If it does not contain any documentation about
-API, [explore network requests](https://firefox-source-docs.mozilla.org/devtools-user/):
-some websites use AJAX.
+1. **Study the site.** Look for an API first. If there is no documentation, [check the network requests](https://firefox-source-docs.mozilla.org/devtools-user/) in the browser.
+2. **Choose the base class.**
 
-- [Example](https://github.com/DezFix/hanten-parsers/blob/master/src/main/kotlin/hanten/wre/app/parsers/site/ru/DesuMeParser.kt)
-  of Json API usage.
-- [Example](https://github.com/DezFix/hanten-parsers/blob/master/src/main/kotlin/hanten/wre/app/parsers/site/be/AnibelParser.kt)
-  of GraphQL API usage
-- [Example](https://github.com/DezFix/hanten-parsers/blob/master/src/main/kotlin/hanten/wre/app/parsers/site/en/MangaTownParser.kt)
-  of pure HTML parsing.
+| The site | Base class |
+|---|---|
+| Works on a known engine | The class of this engine, for example `MadaraParser` |
+| Splits the list into pages | `PagedMangaParser` |
+| Shows everything on one page | `SinglePageMangaParser` |
+| Uses an offset | `AbstractMangaParser` |
 
-If the website is based on some engine it is rationally to use a common base class for this one (for example, Madara
-Wordpress theme and the `MadaraParser` class)
+3. **Create the class.** It has one constructor parameter, `MangaLoaderContext`, and the `MangaSourceParser` annotation with the name, title and language of the source.
+4. **Look at similar parsers:**
 
-### Parser class skeleton
+| Approach | Example |
+|---|---|
+| JSON API | [DesuMeParser](src/main/kotlin/hanten/wre/app/parsers/site/ru/DesuMeParser.kt) |
+| GraphQL | [AnibelParser](src/main/kotlin/hanten/wre/app/parsers/site/be/AnibelParser.kt) |
+| HTML | [MangaTownParser](src/main/kotlin/hanten/wre/app/parsers/site/en/MangaTownParser.kt) |
 
-The parser class must have exactly one primary constructor parameter of type `MangaLoaderContext` and have an
-`MangaSourceParser` annotation that provides the internal name, title, and language of a manga source.
+## Rules
 
-All members of the `MangaParser` class are documented. Pay attention to some peculiarities:
+- **Do not write the domain in the code.** Set the default one in `configKeyDomain` and use `domain`.
+- **IDs must be unique and not depend on the domain.** Use `generateUid` with a relative URL or the site's own ID. Otherwise readers lose their history when the site moves.
+- **`availableSortOrders` must not be empty.** If the site has no sorting, specify the most suitable value.
+- **Use the extensions from `util`** instead of plain jsoup functions: they handle `null` better and give clearer errors.
+- **If there is no direct link to an image,** put an intermediate URL in `Page.url` and get the direct one in `getPageUrl`.
+- **Check optional fields with `assert`,** for example `assert(author != null)`. It does not affect users but helps to find mistakes in tests.
+- **To change requests and responses,** override `intercept`. It also works for images.
 
-- Never hardcode domain. Specify the default domain in the `configKeyDomain` field and obtain an actual one using
-  `domain`.
-- All IDs must be unique and domain-independent. Use `generateUid` functions with a relative URL or some internal id
-  that is unique across the manga source.
-- The `availableSortOrders` set should not be empty. If your source does not support sorting, specify one most relevant
-  value.
-- If you cannot obtain direct links to page images inside the `getPages` method, it is ok to use an intermediate URL
-  as `Page.url` and fetch a direct link in the `getPageUrl` function.
-- You can use _asserts_ to check some optional fields. For example, the `Manga.author` field is not required, but if
-  your source provides this information, add `assert(it != null)`. This will not have any effect on production but help
-  to find issues during unit testing.
-- Your parser may also implement the `Interceptor` interface for additional manipulation of all network requests and
-  responses, including image loading.
-- If your source website (or its API) uses pages for pagination instead of offset you should extend `PagedMangaParser`
-  instead of `MangaParser`.
-- If your source website (or its API) does not provide pagination (has only one page of content) you should extend
-  `SinglePageMangaParser` instead of `MangaParser` or `PagedMangaParser`.
+## Test
 
-![parser_classes.png](docs/parser_classes.png)
+1. In [`MangaSources.kt`](src/test/kotlin/hanten/wre/app/parsers/MangaSources.kt), add the name of your source to `names`. Do not commit this change.
+2. Run the test. It works with the real site:
 
-## Development process
+```bash
+./gradlew test --tests "hanten.wre.app.parsers.MangaParserTest"
+```
 
-During the development, it is recommended (but not necessary) to write and run
-a test directly in the `hanten-parsers` library project (see `src/test`, e.g.
-`site/revision/RuUaRevisionTest.kt` for a live-network sweep template).
+3. If you need a readable HTML report, run `./gradlew generateTestsReport`.
 
-Once the parser is ready you can relocate your code into the `hanten-parsers` library project in a `site` package and
-create a Pull Request.
+[`RuUaRevisionTest`](src/test/kotlin/hanten/wre/app/parsers/site/revision/RuUaRevisionTest.kt) checks the Russian and Ukrainian sources at once.
 
-### Testing
+## Pull request
 
-It is recommended that unit tests be run before submitting a PR.
+Open a pull request to `master` and write which source you added or fixed. CI compiles the project and runs tests that do not need the network. The check of live sites is started by hand, because some of them block CI servers.
 
-- Temporary modify the `MangaSources` annotation class: specify your parser(s) name(s) and change mode
-  to `EnumSource.Mode.INCLUDE`
-- Run the `MangaParserTest` (`./gradlew test --tests "hanten.wre.app.parsers.MangaParserTest"`)
-- Optionally, you can run the `generateTestsReport` gradle task to get a pretty readable html report from test results.
+The build updates `.github/summary.yaml` with the number of sources. Commit it only if you added or removed a source.
 
-## Help
+If you change a document, change its copy in the other language too.
 
-If you need help or have some questions, open an issue in the [Hanten repository](https://github.com/DezFix/Hanten/issues).
+## Questions
+
+Open an [issue](https://github.com/DezFix/hanten-parsers/issues). Problems with the app itself go to the [Hanten repository](https://github.com/DezFix/Hanten/issues).
