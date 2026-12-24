@@ -1,77 +1,112 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/DezFix/Hanten/devel/metadata/en-US/icon.png" width="120" alt="Hanten logo">
+
 # Hanten parsers
 
-This library provides a collection of manga and light novel parsers for convenient access to content available on the
-web. It powers the [Hanten](https://github.com/DezFix/Hanten) app (3.0+) and can be used in JVM and Android applications.
+**Library of manga and light novel sources for JVM and Android**
 
-The focus is **Russian and Ukrainian sources**: they are tested first and fixed fastest. Sources in other languages are
-kept from the upstream base and fixed on reports.
+[![JitPack](https://jitpack.io/v/DezFix/hanten-parsers.svg)](https://jitpack.io/#DezFix/hanten-parsers)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+![Manga](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FDezFix%2Fhanten-parsers%2Frefs%2Fheads%2Fmaster%2F.github%2Fsummary.yaml&query=total&label=sources&color=blue)
+![Novels](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FDezFix%2Fhanten-parsers%2Frefs%2Fheads%2Fmaster%2F.github%2Fsummary.yaml&query=novels&label=novel%20sources&color=blue)
 
-> This repository is based on [Kotatsu-Redo/kotatsu-parsers-redo](https://github.com/Kotatsu-Redo/kotatsu-parsers-redo)
-> (the parser base used by Futon) with the package rebranded to `hanten.wre.app.parsers`.
+**English** · [Русский](README.ru.md)
 
-![Manga sources](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FDezFix%2Fhanten-parsers%2Frefs%2Fheads%2Fmaster%2F.github%2Fsummary.yaml&query=total&label=manga%20sources&color=%23E9321C) ![Novel sources](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FDezFix%2Fhanten-parsers%2Frefs%2Fheads%2Fmaster%2F.github%2Fsummary.yaml&query=novels&label=novel%20sources&color=%2332CD32) [![](https://jitpack.io/v/DezFix/hanten-parsers.svg)](https://jitpack.io/#DezFix/hanten-parsers) ![License](https://img.shields.io/github/license/DezFix/hanten-parsers)
+[Versions](https://jitpack.io/#DezFix/hanten-parsers) · [Hanten app](https://github.com/DezFix/Hanten) · [Report a broken source](https://github.com/DezFix/hanten-parsers/issues)
 
-## Usage
+</div>
 
-1. Add it to your root build.gradle at the end of repositories:
+The library opens manga and novel sites through one common API: catalog, search, title details, chapters and pages. The [Hanten](https://github.com/DezFix/Hanten) app works on it, and you can use it in your own project.
 
-   ```groovy
-   allprojects {
-	   repositories {
-		   ...
-		   maven { url 'https://jitpack.io' }
-	   }
-   }
-   ```
+## Features
 
-2. Add the dependency
+- **One API for all sites.** Your code does not depend on how a particular site works.
+- **Russian and Ukrainian sources first.** They are tested first and fixed fastest.
+- **Other languages.** These sources came from the original project and are fixed when users report problems.
+- **Manga and novels.** Novel sources return a chapter as text.
+- **Mirrors.** The domain of a source can be changed without changing the code.
 
-   For Java/Kotlin project:
-    ```groovy
-    dependencies {
-        implementation("com.github.DezFix:hanten-parsers:$parsers_version")
+## Install
+
+1. Add JitPack to the repositories in the root `build.gradle`:
+
+```groovy
+allprojects {
+    repositories {
+        maven { url 'https://jitpack.io' }
     }
-    ```
+}
+```
 
-   For Android project:
-    ```groovy
-    dependencies {
-        implementation("com.github.DezFix:hanten-parsers:$parsers_version") {
-            exclude group: 'org.json', module: 'json'
-        }
+2. Add the dependency. The latest version is on [JitPack](https://jitpack.io/#DezFix/hanten-parsers).
+
+| Project | What to add |
+|---|---|
+| Java or Kotlin | Only the dependency |
+| Android | The dependency without `org.json` and [desugaring](https://developer.android.com/studio/write/java8-support#library-desugaring) with [NIO support](https://developer.android.com/studio/write/java11-nio-support-table) |
+
+For Java or Kotlin:
+
+```groovy
+dependencies {
+    implementation("com.github.DezFix:hanten-parsers:$parsers_version")
+}
+```
+
+For Android:
+
+```groovy
+dependencies {
+    implementation("com.github.DezFix:hanten-parsers:$parsers_version") {
+        exclude group: 'org.json', module: 'json'
     }
-    ```
+}
+```
 
-   Versions are available on [JitPack](https://jitpack.io/#DezFix/hanten-parsers)
+## Quick start
 
-   When used in Android
-   projects, [core library desugaring](https://developer.android.com/studio/write/java8-support#library-desugaring) with
-   the [NIO specification](https://developer.android.com/studio/write/java11-nio-support-table) should be enabled to
-   support Java 8+ features.
+1. Extend `MangaLoaderContext`: it gives parsers the network, cookies, JavaScript and image processing. There is a ready example [for Android](https://github.com/DezFix/Hanten/blob/devel/app/src/main/kotlin/hanten/wre/app/core/parser/MangaLoaderContextImpl.kt).
+2. Create a parser of the source you need:
 
+```kotlin
+val parser = mangaLoaderContext.newParserInstance(MangaParserSource.REMANGA)
+```
 
-3. Usage in code
+3. Get the list of titles:
 
-   ```kotlin
-   val parser = mangaLoaderContext.newParserInstance(MangaParserSource.REMANGA)
-   ```
+```kotlin
+val titles = parser.getList(0, SortOrder.POPULARITY, MangaListFilter.EMPTY)
+```
 
-   `mangaLoaderContext` is an implementation of the `MangaLoaderContext` class.
-   See examples
-   of [Android](https://github.com/DezFix/Hanten/blob/devel/app/src/main/kotlin/hanten/wre/app/core/parser/MangaLoaderContextImpl.kt)
-   implementation.
+## Limitations
 
-## Projects that use the library
+- **Sources break.** Sites change and close. If a source does not work, tell us its name and what fails: catalog, search, details or pages.
+- **Some sites ask for a check or sign-in.** The app that uses the library has to handle this.
 
-- [Hanten](https://github.com/DezFix/Hanten) — manga, manhwa and light novel reader for Android
+The library does not store or distribute content. It only reads what sites have published, and its developers are not affiliated with these sites. Requests to remove content should go to the owners of those sites.
 
-## Contribution
+## Documentation
 
-A broken source? Open an issue with the source name and what fails (catalog, search, details or pages).
+| Document | What it covers |
+|---|---|
+| [Contributing](CONTRIBUTING.md) | How to write, test and submit a parser |
+| [Hanten architecture](https://github.com/DezFix/Hanten/blob/devel/docs/ARCHITECTURE.md) | How the app uses the library |
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for the guidelines.
+## Build
 
-## DMCA disclaimer
+You need JDK 17.
 
-The developers of this application have no affiliation with the content available in the app. It is collected from
-sources freely available through any web browser.
+```bash
+git clone https://github.com/DezFix/hanten-parsers.git
+cd hanten-parsers
+./gradlew compileKotlin
+```
+
+## Support
+
+The library is free. If you find it useful, you can support it on [Ko-fi](https://ko-fi.com/dezfix).
+
+## License
+
+[GPL-3.0](LICENSE). The library is based on [kotatsu-parsers-redo](https://github.com/Kotatsu-Redo/kotatsu-parsers-redo) by the Kotatsu-Redo project, with the package renamed to `hanten.wre.app.parsers`.
